@@ -7,9 +7,15 @@ component
   display: flex
   place-items: center
   background-color: var(--color-header-background)
+  border-bottom: 1px solid rgba(221, 166, 91, 0.28)
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18)
 
   h5
     font-size: 0.75rem
+    font-weight: 700
+    letter-spacing: 0.12em
+    color: #e2b36f
+    text-shadow: 0 0 12px rgba(226, 179, 111, 0.18)
     display: flex
     align-items: center
     column-gap: 0.5em
@@ -23,12 +29,20 @@ component
       width: calc(100% + 12px)
       height: calc(100% + 8px)
 
+    &:after
+      content: " / AUDIO WORKSTATION"
+      margin-left: 0.55em
+      color: rgba(white, 0.42)
+      font-size: 0.62em
+      font-weight: 400
+      letter-spacing: 0.08em
+
   hr
     min-width: 1px
     height: 50%
     border: none
     outline: none
-    background-color: rgba(white, 0.08)
+    background-color: rgba(226, 179, 111, 0.18)
 
   a.manuals
     display: flex
