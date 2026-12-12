@@ -7,6 +7,7 @@ component
   display: flex
   flex-direction: column
   row-gap: 1px
+  border-top: 1px solid rgba(226, 179, 111, 0.2)
 
   > div.channel-strips-wrapper
     display: flex
@@ -18,12 +19,12 @@ component
     > div.channel-strips
       flex: 1 0 0
       width: max-content
-      padding: 0.5em
+      padding: 0.625em
       display: grid
       grid-template-rows: var(--group-rail-height, 0px) auto auto auto auto auto auto 40px 1fr auto
       grid-auto-flow: column dense
       justify-content: start
-      --mixer-row-gap: 4px
+      --mixer-row-gap: 5px
       row-gap: var(--mixer-row-gap)
       column-gap: 8px
 
