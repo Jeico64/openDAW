@@ -1,0 +1,22 @@
+{
+  "id": "/",
+  "name": "Jeik64studios DAW",
+  "short_name": "J64 DAW",
+  "description": "Estudio digital de producción musical Jeik64studios.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "landscape",
+  "background_color": "#111318",
+  "theme_color": "#111318",
+  "categories": ["music", "productivity"],
+  "icons": [
+    {
+      "src": "/j64-daw-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
