@@ -22,6 +22,11 @@ component
           min-width: 2.75rem
           min-height: 2.75rem
 
+    body.no-project &
+      > .actions > button:nth-child(3), > .actions > button:nth-child(4), > .actions > button:nth-child(5)
+        opacity: 0.3
+        pointer-events: none
+
     > .brand
       min-width: 6.5rem
       display: flex
