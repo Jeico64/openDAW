@@ -38,6 +38,7 @@ export const MobileHeader = ({lifecycle, service}: Construct) => {
             <div className="actions">
                 <button type="button" onclick={() => service.newProject().catch(EmptyExec)}>Nuevo</button>
                 <button type="button" onclick={() => service.browseLocalProjects().catch(EmptyExec)}>Abrir</button>
+                <button type="button" onclick={() => service.closeProject().catch(EmptyExec)}>Cerrar</button>
                 <button type="button" onclick={() => service.exportBundle().catch(EmptyExec)}>Copia</button>
                 <button type="button" onclick={() => service.exportMixdown().catch(EmptyExec)}>Audio</button>
                 <button type="button" onclick={() => service.toggleSoftwareKeyboard()}>Teclado</button>
