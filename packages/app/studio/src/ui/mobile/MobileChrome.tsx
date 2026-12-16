@@ -42,6 +42,7 @@ export const MobileHeader = ({lifecycle, service}: Construct) => {
                 <button type="button" onclick={() => service.exportBundle().catch(EmptyExec)}>Copia</button>
                 <button type="button" onclick={() => service.exportMixdown().catch(EmptyExec)}>Audio</button>
                 <button type="button" onclick={() => service.toggleSoftwareKeyboard()}>Teclado</button>
+                <button type="button" onclick={() => window.open("https://jeico64.github.io/j64-os/", "_blank", "noopener,noreferrer")}>J64-OS</button>
             </div>
         </header>
     )
