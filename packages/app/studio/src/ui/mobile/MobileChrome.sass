@@ -1,0 +1,94 @@
+@use "@/colors"
+
+component
+  &.header
+    flex: 0 0 3.25rem
+    min-width: 0
+    display: flex
+    align-items: center
+    gap: 0.5rem
+    padding: 0 0.5rem
+    overflow-x: auto
+    background: var(--color-footer-background)
+    border-bottom: 1px solid rgba(226, 179, 111, 0.18)
+    -webkit-overflow-scrolling: touch
+
+    > .brand
+      min-width: 6.5rem
+      display: flex
+      flex-direction: column
+      line-height: 1.05
+      white-space: nowrap
+
+      > strong
+        color: #d6a866
+        font-size: 0.67rem
+        letter-spacing: 0.1em
+
+      > span:not(.project-name)
+        color: var(--color-bright)
+        font-size: 0.7rem
+        font-weight: 600
+
+      > .project-name
+        max-width: 8rem
+        overflow: hidden
+        text-overflow: ellipsis
+        color: var(--color-gray)
+        font-size: 0.58rem
+
+    > div.actions
+      display: flex
+      align-items: center
+      gap: 0.25rem
+      flex: 0 0 auto
+
+      > button
+        min-width: 2.75rem
+        min-height: 2.5rem
+        padding: 0 0.5rem
+        border: 1px solid rgba(226, 179, 111, 0.2)
+        border-radius: 0.4rem
+        color: var(--color-bright)
+        background: var(--color-panel-background)
+        font: inherit
+        font-size: 0.68rem
+        white-space: nowrap
+        touch-action: manipulation
+
+  &.footer
+    flex: 0 0 3.5rem
+    display: grid
+    grid-template-columns: repeat(5, minmax(0, 1fr))
+    gap: 2px
+    padding: 0.25rem
+    background: var(--color-footer-background)
+    border-top: 1px solid rgba(226, 179, 111, 0.18)
+    padding-bottom: max(0.25rem, env(safe-area-inset-bottom))
+
+    > .tab
+      min-width: 0
+      min-height: 2.75rem
+      padding: 0.2rem
+      border: 1px solid transparent
+      border-radius: 0.45rem
+      color: var(--color-gray)
+      background: transparent
+      font: inherit
+      font-size: 0.65rem
+      font-weight: 500
+      white-space: nowrap
+      touch-action: manipulation
+
+      &.active
+        color: var(--color-bright)
+        border-color: rgba(226, 179, 111, 0.3)
+        background: var(--color-panel-background)
+
+@media (orientation: portrait)
+  component
+    &.header
+      min-height: 3.25rem
+
+    &.footer
+      min-height: 3.75rem
