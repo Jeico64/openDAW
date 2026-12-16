@@ -61,7 +61,7 @@ const loadBuildInfo = async () => fetch(`/build-info.json?v=${Date.now()}`)
 export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOfflineWorkerUrl}: {
     workersUrl: string, workletsUrl: string
     wasmProcessorUrl: string, wasmOfflineWorkerUrl: string
-}) => {
+}, mobile = false) => {
     console.debug("booting...")
     console.debug(location.origin)
     const {status, value: buildInfo} = await Promises.tryCatch(loadBuildInfo())
@@ -194,7 +194,7 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
             .toast(message, isDefined(icon) ? IconSymbol.fromName(icon) : IconSymbol.Notification)
     })
     StorageFull.install(service.assetCache, () => StorageUsage.refresh().finally())
-    replaceChildren(surface.ground, App(service))
+    replaceChildren(surface.ground, App(service, mobile))
     Tour.install(service)
     AnimationFrame.start(window)
     installCursors()
