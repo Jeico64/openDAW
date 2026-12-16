@@ -1,6 +1,8 @@
 import {isDefined, Terminator} from "@opendaw/lib-std"
 import {createElement, Frag, RouteLocation, Router} from "@opendaw/lib-jsx"
 import {WorkspacePage} from "@/ui/workspace/WorkspacePage.tsx"
+import {MobileHeader, MobileFooter} from "@/ui/mobile/MobileChrome"
+import {MobileWorkspacePage} from "@/ui/mobile/MobileWorkspacePage"
 import {StudioService} from "@/service/StudioService.ts"
 import {ComponentsPage} from "@/ui/pages/ComponentsPage.tsx"
 import {IconsPage} from "@/ui/pages/IconsPage.tsx"
@@ -39,15 +41,20 @@ import {ContestPage} from "@/ui/pages/contest/ContestPage"
 
 const StandaloneRoutes: ReadonlySet<string> = new Set([SampleEditorRoute])
 
-export const App = (service: StudioService) => {
+export const App = (service: StudioService, mobile = false) => {
     const terminator = new Terminator()
     const favicon = document.querySelector<HTMLLinkElement>("link[rel='icon']")
     if (isDefined(favicon)) {
         terminator.own(service.roomAwareness.catchupAndSubscribe(owner =>
             favicon.href = isDefined(owner.getValue()) ? "/favicon-live.svg" : "/favicon.svg"))
     }
-    const header: HTMLElement = <Header lifecycle={new Terminator()} service={service}/>
-    const footer: HTMLElement = <Footer lifecycle={terminator} service={service}/>
+    const header: HTMLElement = mobile
+        ? <MobileHeader lifecycle={terminator} service={service}/>
+        : <Header lifecycle={terminator} service={service}/>
+    const footer: HTMLElement = mobile
+        ? <MobileFooter lifecycle={terminator} service={service}/>
+        : <Footer lifecycle={terminator} service={service}/>
+    const workspacePage = mobile ? MobileWorkspacePage : WorkspacePage
     terminator.own(RouteLocation.get().catchupAndSubscribe(({path}) => {
         const standalone = StandaloneRoutes.has(path)
         header.classList.toggle("hidden", standalone || path === DemoModeRoute)
@@ -66,8 +73,8 @@ export const App = (service: StudioService) => {
                     </div>
                 )}
                 routes={[
-                    {path: "/", factory: WorkspacePage, reuse: true},
-                    {path: "/create", factory: WorkspacePage, reuse: true},
+                    {path: "/", factory: workspacePage, reuse: true},
+                    {path: "/create", factory: workspacePage, reuse: true},
                     {path: "/preferences", factory: PreferencesPage},
                     {path: "/storage", factory: StoragePage},
                     {path: "/storage/samples", factory: SampleFormatsPage},
