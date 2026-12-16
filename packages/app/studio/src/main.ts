@@ -11,7 +11,7 @@ import {mountMobileContestPage} from "@/ui/pages/contest/MobileContestPage"
 
 initializeColors(document.documentElement)
 DisplayPaint.initialize(document.documentElement)
-const mobileContest = /^\\/contests\\/([^/]+)\\/?$/.exec(location.pathname)
+const mobileContest = /^\/contests\/([^/]+)\/?$/.exec(location.pathname)
 if (Browser.isMobile() && mobileContest !== null) {
     mountMobileContestPage(document.body, mobileContest[1])
 } else if (window.crossOriginIsolated) {
