@@ -81,6 +81,21 @@ const editorScreen = (screenName: string, panelName: string, icon: IconSymbol, p
     }
 })
 
+const mobileScreen = (name: string, icon: IconSymbol, panelType: PanelType): Workspace.Screen => ({
+    name,
+    icon,
+    hidden: true,
+    content: PanelState.create({
+        type: "panel",
+        name,
+        icon,
+        panelType,
+        notMinimizable: true,
+        notPopoutable: true,
+        constrains: {type: "flex", minSize: 0, flex: 1}
+    })
+})
+
 export const DefaultWorkspace = Object.freeze({
     "dashboard": {
         name: "Dashboard",
@@ -290,6 +305,11 @@ export const DefaultWorkspace = Object.freeze({
             notPopoutable: true,
             constrains: {type: "flex", minSize: 0, flex: 1}
         })
-    }
+    },
+    "mobile-timeline": mobileScreen("Pistas", IconSymbol.Timeline, PanelType.Timeline),
+    "mobile-editor": mobileScreen("Editor MIDI", IconSymbol.Pencil, PanelType.ContentEditor),
+    "mobile-browser": mobileScreen("Sonidos", IconSymbol.Panel, PanelType.BrowserPanel),
+    "mobile-devices": mobileScreen("Instrumentos", IconSymbol.Flask, PanelType.DevicePanel),
+    "mobile-mixer": mobileScreen("Mezclador", IconSymbol.Mixing, PanelType.Mixer)
 } satisfies Record<string, Workspace.Screen>)
 
