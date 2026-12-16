@@ -63,6 +63,7 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
     wasmProcessorUrl: string, wasmOfflineWorkerUrl: string
 }, mobile = false) => {
     console.debug("booting...")
+    document.body.classList.toggle("mobile-ui", mobile)
     console.debug(location.origin)
     const {status, value: buildInfo} = await Promises.tryCatch(loadBuildInfo())
     if (status === "rejected") {
