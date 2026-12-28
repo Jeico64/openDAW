@@ -54,6 +54,9 @@ jobs:
           VITE_WCLAP_ORIGIN: https://opendaw-plugins.studio
         run: npm run build
 
+      - name: Comprobar tamaños de los archivos web
+        run: npm run check:dist-size --workspace=@opendaw/app-studio
+
       - name: Sincronizar assets con Capacitor
         working-directory: packages/app/studio
         run: npx cap sync android
