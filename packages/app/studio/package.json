@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview --host",
     "lint": "eslint \"src/**/*.ts\"",
+    "check:dist-size": "node scripts/check-dist-size.mjs",
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {

@@ -39,6 +39,14 @@
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="canonical" href="https://opendaw.studio">
     <title>🎧 openDAW Studio | Web-Based DAW for Music Education</title>
+    <script>
+        if ("serviceWorker" in navigator) {
+            window.addEventListener("load", () => {
+                navigator.serviceWorker.register("/sw.js", {scope: "/"})
+                    .catch(error => console.warn("No se pudo registrar el Service Worker", error))
+            })
+        }
+    </script>
     <style>
         html, body {
             width: 100%;

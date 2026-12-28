@@ -1,0 +1,31 @@
+{
+  "name": "openDAW Studio",
+  "short_name": "openDAW",
+  "description": "Estudio de producción musical open-source en el navegador.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#101619",
+  "theme_color": "#101619",
+  "icons": [
+    {
+      "src": "/images/opendaw-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/images/opendaw-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/images/opendaw-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
