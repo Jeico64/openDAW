@@ -1,0 +1,105 @@
+name: Build Android APK (J64 DAW)
+
+on:
+  push:
+    branches:
+      - feat/android-clean
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "23"
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Instalar binaryen
+        run: sudo apt-get update && sudo apt-get install -y binaryen
+
+      - name: Instalar dependencias
+        run: npm ci || npm install --no-audit --no-fund
+
+      - name: Build web en raiz (sin prefijo de release)
+        env:
+          CI: "false"
+          NODE_OPTIONS: "--max-old-space-size=6144"
+        run: |
+          npm run build
+          test -f packages/app/studio/dist/index.html
+          if grep -q "/releases/" packages/app/studio/dist/index.html; then
+            echo "ERROR: index.html contiene rutas /releases/"
+            exit 1
+          fi
+
+      - name: Preparar Capacitor Android
+        working-directory: packages/app/studio
+        run: |
+          cat > capacitor.config.json << 'JSON'
+          {
+            "appId": "studio.jeik64.opendaw",
+            "appName": "Jeik64studios DAW",
+            "webDir": "dist",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          JSON
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android || npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
+          npx cap add android
+          npx cap sync android
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "screenOrientation" "$MANIFEST"; then
+            sed -i 's/android:name="\.MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/' "$MANIFEST"
+          fi
+          mkdir -p android/app/src/main/java/studio/jeik64/opendaw
+          cat > android/app/src/main/java/studio/jeik64/opendaw/MainActivity.java << 'JAVA'
+          package studio.jeik64.opendaw;
+
+          import android.app.AlertDialog;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import androidx.activity.OnBackPressedCallback;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                          if (wv != null && wv.canGoBack()) {
+                              wv.goBack();
+                              return;
+                          }
+                          new AlertDialog.Builder(MainActivity.this)
+                              .setTitle("¿Salir de Jeik64studios DAW?")
+                              .setMessage("Asegúrate de haber guardado tu proyecto antes de salir.")
+                              .setPositiveButton("Salir", (dialog, which) -> finish())
+                              .setNegativeButton("Cancelar", null)
+                              .show();
+                      }
+                  });
+              }
+          }
+          JAVA
+
+      - name: Compilar APK debug
+        working-directory: packages/app/studio/android
+        run: chmod +x gradlew && ./gradlew assembleDebug
+
+      - name: Subir APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: j64-daw-debug-apk
+          path: packages/app/studio/android/app/build/outputs/apk/debug/app-debug.apk
