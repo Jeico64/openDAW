@@ -798,7 +798,10 @@ impl Engine {
                     for midi_uuid in midi_uuids.iter().copied() {
                         let midi_device = self.graph.find_box(&midi_uuid).and_then(|device_box| self.device_for_type(&device_box.name));
                         if let Some(midi_device) = midi_device.filter(|device| device.kind == DEVICE_KIND_MIDI_EFFECT) {
-                            midi_members.push(self.take_or_build_midi(&mut midi_pool, midi_uuid, midi_device, invalidate, &rewire));
+                            if let Some(member) =
+                                self.take_or_build_midi(&mut midi_pool, midi_uuid, midi_device, invalidate, &rewire) {
+                                midi_members.push(member);
+                            }
                         }
                     }
                     let mut fold: Vec<Rc<PluginMidiEffect>> = unit_midi.to_vec();

@@ -391,7 +391,9 @@ impl Engine {
         for uuid in unit.midi.sorted() {
             if let Some(device) = self.graph.find_box(&uuid).and_then(|device_box| self.device_for_type(&device_box.name)) {
                 if device.kind == DEVICE_KIND_MIDI_EFFECT {
-                    midi_members.push(self.take_or_build_midi(&mut pool, uuid, device, invalidate, rewire));
+                    if let Some(member) = self.take_or_build_midi(&mut pool, uuid, device, invalidate, rewire) {
+                        midi_members.push(member);
+                    }
                 }
             }
         }
@@ -669,7 +671,9 @@ impl Engine {
         for uuid in unit.midi.sorted() {
             if let Some(device) = self.graph.find_box(&uuid).and_then(|device_box| self.device_for_type(&device_box.name)) {
                 if device.kind == DEVICE_KIND_MIDI_EFFECT {
-                    unit_midi_members.push(self.take_or_build_midi(&mut unit_midi_pool, uuid, device, invalidate, rewire));
+                    if let Some(member) = self.take_or_build_midi(&mut unit_midi_pool, uuid, device, invalidate, rewire) {
+                        unit_midi_members.push(member);
+                    }
                 }
             }
         }
@@ -795,7 +799,9 @@ impl Engine {
         for uuid in unit.midi.sorted() {
             if let Some(device) = self.graph.find_box(&uuid).and_then(|device_box| self.device_for_type(&device_box.name)) {
                 if device.kind == DEVICE_KIND_MIDI_EFFECT {
-                    midi_members.push(self.take_or_build_midi(&mut pool, uuid, device, invalidate, rewire));
+                    if let Some(member) = self.take_or_build_midi(&mut pool, uuid, device, invalidate, rewire) {
+                        midi_members.push(member);
+                    }
                 }
             }
         }
@@ -885,10 +891,15 @@ impl Engine {
             self.terminate_member(existing);
         }
         let instrument = Rc::new(RefCell::new(PluginInstrument::new(self.sample_rate, device, uuid, self.box_type_name(uuid))));
-        let state_ptr = instrument.borrow().state_ptr();
-        let sink: Rc<RefCell<dyn ParamSink>> = instrument.clone();
-        let params = self.bind_device(uuid, device, state_ptr, ParamNode::Audio(sink), invalidate);
-        refresh_params(&params.handles, params.reg, params.state_ptr, self.transport.position()); // joiner only
+        let params = if instrument.borrow().is_silenced() {
+            None
+        } else {
+            let state_ptr = instrument.borrow().state_ptr();
+            let sink: Rc<RefCell<dyn ParamSink>> = instrument.clone();
+            let params = self.bind_device(uuid, device, state_ptr, ParamNode::Audio(sink), invalidate);
+            refresh_params(&params.handles, params.reg, params.state_ptr, self.transport.position()); // joiner only
+            Some(params)
+        };
         let output = instrument.borrow().audio_output();
         let node_id = self.context.register_processor(instrument.clone());
         self.context.set_label(node_id, device_label(&self.graph, &uuid));
@@ -901,22 +912,28 @@ impl Engine {
         // 128-bit note set broadcasts separately (the binding's `note_bits`, marked from the pull path).
         let meter_slot = instrument.borrow().meter_slot();
         self.broadcasts.register(uuid, &[], crate::broadcast::PACKAGE_FLOAT_ARRAY, &meter_slot);
-        let sidechain = self.build_sidechain(uuid, &params.sidechain_paths, params.reg.sidechain_collection_field, node_id, instrument.clone(), signal);
+        let sidechain = params.as_ref().and_then(|params|
+            self.build_sidechain(uuid, &params.sidechain_paths, params.reg.sidechain_collection_field, node_id, instrument.clone(), signal));
         let enabled_sub = self.subscribe_enabled(uuid, rewire);
-        Member {uuid, proc: ProcHandle::Instrument(instrument), node_id: Some(node_id), input_node: None, output: Some(output), params: Some(params), sidechain, enabled_sub}
+        Member {uuid, proc: ProcHandle::Instrument(instrument), node_id: Some(node_id), input_node: None, output: Some(output), params, sidechain, enabled_sub}
     }
 
     /// Reuse the pooled midi-fx (a survivor) or build + bind a fresh one (a joiner). A midi-fx has no audio
     /// node; it is folded into the instrument's pull chain.
     pub(crate) fn take_or_build_midi(&mut self, pool: &mut BTreeMap<Uuid, Member>, uuid: Uuid, device: DeviceReg,
-                          invalidate: &Rc<dyn Fn()>, rewire: &Rc<dyn Fn()>) -> Member {
+                          invalidate: &Rc<dyn Fn()>, rewire: &Rc<dyn Fn()>) -> Option<Member> {
         if let Some(existing) = pool.remove(&uuid) {
             if matches!(existing.proc, ProcHandle::Midi(_)) {
-                return existing;
+                return Some(existing);
             }
             self.terminate_member(existing);
         }
-        let effect = Rc::new(PluginMidiEffect::new(device));
+        let Some(effect) = PluginMidiEffect::new(device) else {
+            crate::report_error(format_args!("{}: plugin memory allocation failed; MIDI effect bypassed",
+                boxgraph::address::uuid_to_string(&uuid)));
+            return None;
+        };
+        let effect = Rc::new(effect);
         effect.set_box_uuid(uuid);
         let params = self.bind_device(uuid, device, effect.state_ptr(), ParamNode::Midi(effect.clone()), invalidate);
         refresh_params(&params.handles, params.reg, params.state_ptr, self.transport.position()); // joiner only
@@ -924,7 +941,7 @@ impl Engine {
         let note_bits = effect.note_bits_slot();
         self.broadcasts.register(uuid, &[], crate::broadcast::PACKAGE_INT_ARRAY, &note_bits);
         let enabled_sub = self.subscribe_enabled(uuid, rewire);
-        Member {uuid, proc: ProcHandle::Midi(effect), node_id: None, input_node: None, output: None, params: Some(params), sidechain: None, enabled_sub}
+        Some(Member {uuid, proc: ProcHandle::Midi(effect), node_id: None, input_node: None, output: None, params: Some(params), sidechain: None, enabled_sub})
     }
 
     /// A slot's OWN instance of the unit-level midi effect `original` (pooled across reconciles by the effect's
@@ -939,7 +956,12 @@ impl Engine {
             self.terminate_member(existing);
         }
         let device = self.graph.find_box(&uuid).and_then(|device_box| self.device_for_type(&device_box.name))?;
-        let effect = Rc::new(PluginMidiEffect::replica(device, original));
+        let Some(effect) = PluginMidiEffect::replica(device, original) else {
+            crate::report_error(format_args!("{}: plugin memory allocation failed; MIDI effect replica bypassed",
+                boxgraph::address::uuid_to_string(&uuid)));
+            return None;
+        };
+        let effect = Rc::new(effect);
         let params = self.bind_device(uuid, device, effect.state_ptr(), ParamNode::Midi(effect.clone()), invalidate);
         refresh_params(&params.handles, params.reg, params.state_ptr, self.transport.position());
         let enabled_sub = self.subscribe_enabled(uuid, rewire);
@@ -958,10 +980,15 @@ impl Engine {
             self.terminate_member(existing);
         }
         let node = Rc::new(RefCell::new(PluginAudioEffect::new(self.sample_rate, device, uuid, self.box_type_name(uuid))));
-        let state_ptr = node.borrow().state_ptr();
-        let sink: Rc<RefCell<dyn ParamSink>> = node.clone();
-        let params = self.bind_device(uuid, device, state_ptr, ParamNode::Audio(sink), invalidate);
-        refresh_params(&params.handles, params.reg, params.state_ptr, self.transport.position()); // joiner only
+        let params = if node.borrow().is_bypassed() {
+            None
+        } else {
+            let state_ptr = node.borrow().state_ptr();
+            let sink: Rc<RefCell<dyn ParamSink>> = node.clone();
+            let params = self.bind_device(uuid, device, state_ptr, ParamNode::Audio(sink), invalidate);
+            refresh_params(&params.handles, params.reg, params.state_ptr, self.transport.position()); // joiner only
+            Some(params)
+        };
         let output = node.borrow().audio_output();
         let node_id = self.context.register_processor(node.clone());
         self.context.set_label(node_id, device_label(&self.graph, &uuid));
@@ -972,9 +999,10 @@ impl Engine {
         // Live telemetry: the effect's output peaks (TS `PeakBroadcaster(adapter.address)`).
         let meter_slot = node.borrow().meter_slot();
         self.broadcasts.register(uuid, &[], crate::broadcast::PACKAGE_FLOAT_ARRAY, &meter_slot);
-        let sidechain = self.build_sidechain(uuid, &params.sidechain_paths, params.reg.sidechain_collection_field, node_id, node.clone(), signal);
+        let sidechain = params.as_ref().and_then(|params|
+            self.build_sidechain(uuid, &params.sidechain_paths, params.reg.sidechain_collection_field, node_id, node.clone(), signal));
         let enabled_sub = self.subscribe_enabled(uuid, rewire);
-        Member {uuid, proc: ProcHandle::Audio(node), node_id: Some(node_id), input_node: None, output: Some(output), params: Some(params), sidechain, enabled_sub}
+        Member {uuid, proc: ProcHandle::Audio(node), node_id: Some(node_id), input_node: None, output: Some(output), params, sidechain, enabled_sub}
     }
 
     /// The device's declared sidechain ports with their pointer monitors; the resolve pass wires the edges.
@@ -1161,7 +1189,9 @@ impl Engine {
         for uuid in midi_uuids.iter().copied() {
             if let Some(device) = self.graph.find_box(&uuid).and_then(|device_box| self.device_for_type(&device_box.name)) {
                 if device.kind == DEVICE_KIND_MIDI_EFFECT {
-                    midi_members.push(self.take_or_build_midi(&mut pool, uuid, device, invalidate, rewire));
+                    if let Some(member) = self.take_or_build_midi(&mut pool, uuid, device, invalidate, rewire) {
+                        midi_members.push(member);
+                    }
                 }
             }
         }

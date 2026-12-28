@@ -8,12 +8,10 @@
 //! effect has an automated parameter it pulls the global update clock (Route D) through `PULL`, so its DSP
 //! splits each block at the clock and refreshes parameters; with no automation it pulls nothing.
 
-use alloc::boxed::Box;
 use alloc::rc::Rc;
 use core::cell::Cell;
 use alloc::string::String;
 use boxgraph::address::Uuid;
-use alloc::vec;
 use alloc::vec::Vec;
 use engine_env::audio_buffer::{shared_audio_buffer, SharedAudioBuffer};
 use engine_env::audio_generator::AudioGenerator;
@@ -57,52 +55,56 @@ pub(crate) struct PluginAudioEffect {
     input_ports: Vec<(u32, u32, u32)>,
     #[allow(dead_code)]
     sidechain_buffers: Vec<SharedAudioBuffer>,
-    device_output: [Box<[f32]>; 2], // the device's stereo output buffers ([left, right])
+    device_output: [Vec<f32>; 2], // the device's stereo output buffers ([left, right])
     uuid: Uuid,
     type_name: String,
     webclap: bool,
     reported_non_finite: bool,
     in_feedback: bool,
-    in_offsets: Box<[u32]>,
+    in_offsets: Vec<u32>,
     #[allow(dead_code)]
-    out_offsets: Box<[u32]>,
+    out_offsets: Vec<u32>,
     #[allow(dead_code)]
-    device_state: Box<[u64]>,
-    descriptor: Box<[u32]>,
+    device_state: Vec<u64>,
+    descriptor: Vec<u32>,
     latency: Rc<Cell<u32>>,
     main_compensation: Option<CompensatedInput>,
     sidechain_nodes: Vec<NodeId>,
     sidechain_compensation: Vec<Option<CompensatedInput>>,
-    automation_lag: u32
+    automation_lag: u32,
+    allocation_failed: bool
 }
 
 impl PluginAudioEffect {
     pub(crate) fn new(sample_rate: f32, device: DeviceReg, uuid: Uuid, type_name: String) -> Self {
         crate::note_device_build();
-        let device_output = [
-            vec![0.0f32; RENDER_QUANTUM].into_boxed_slice(),
-            vec![0.0f32; RENDER_QUANTUM].into_boxed_slice()
-        ];
+        let output = shared_audio_buffer();
         let state_size = device.state_size as usize;
-        // u64-backed so the block is 8-aligned for any device state struct (e.g. a biquad's f64 fields); a
-        // 4-aligned block would be misaligned for those.
-        let device_state = vec![0u64; state_size.div_ceil(8)].into_boxed_slice();
-        let in_offsets = vec![0u32, 0u32].into_boxed_slice(); // L, R input ptrs, set by set_audio_source
-        let out_offsets = vec![device_output[0].as_ptr() as u32, device_output[1].as_ptr() as u32].into_boxed_slice();
-        // descriptor (see `abi`): frames, in_count/ptr (2, stereo), out_count/ptr (2, stereo), no params, state,
-        // NO event scratch (the effect no longer pulls notes; it fragments at the engine's update positions),
-        // no out events, block_count/ptr (set per quantum from the ProcessInfo for tempo sync), sample_rate.
-        let descriptor = vec![
-            RENDER_QUANTUM as u32,
-            2, in_offsets.as_ptr() as u32,
-            2, out_offsets.as_ptr() as u32,
-            0, 0,
-            device_state.as_ptr() as u32,
-            0, 0,
-            0, 0,
-            0, 0,
-            sample_rate.to_bits()
-        ].into_boxed_slice();
+        let allocations = (|| {
+            let device_output = [
+                crate::plugin_memory::try_filled_vec(RENDER_QUANTUM, 0.0f32)?,
+                crate::plugin_memory::try_filled_vec(RENDER_QUANTUM, 0.0f32)?
+            ];
+            // u64-backed so the block is 8-aligned for any device state struct (e.g. a biquad's f64 fields).
+            let device_state = crate::plugin_memory::try_filled_vec(state_size.div_ceil(8), 0u64)?;
+            let in_offsets = crate::plugin_memory::try_filled_vec(2, 0u32)?;
+            let out_offsets = crate::plugin_memory::try_vec_from_slice(&[
+                device_output[0].as_ptr() as u32,
+                device_output[1].as_ptr() as u32
+            ])?;
+            let descriptor = crate::plugin_memory::try_vec_from_slice(&[
+                RENDER_QUANTUM as u32, 2, in_offsets.as_ptr() as u32,
+                2, out_offsets.as_ptr() as u32, 0, 0, device_state.as_ptr() as u32,
+                0, 0, 0, 0, 0, 0, sample_rate.to_bits()
+            ])?;
+            let input_ports = crate::plugin_memory::try_vec_from_slice(&[(abi::MAIN_INPUT, 0, 0)])?;
+            Some((device_output, device_state, in_offsets, out_offsets, descriptor, input_ports))
+        })();
+        let Some((device_output, device_state, in_offsets, out_offsets, descriptor, input_ports)) = allocations else {
+            crate::report_error(format_args!("{}: plugin memory allocation failed; audio effect bypassed",
+                boxgraph::address::uuid_to_string(&uuid)));
+            return Self::bypassed(sample_rate, device, uuid, type_name, output);
+        };
         let latency = Rc::new(Cell::new(0));
         unsafe { crate::LATENCIES.get() }.insert(device_state.as_ptr() as u32, latency.clone());
         Self {
@@ -118,9 +120,9 @@ impl PluginAudioEffect {
             events: EventBuffer::new(),
             params: Vec::new(),
             clock_armed: false,
-            output: shared_audio_buffer(),
+            output,
             input: None,
-            input_ports: vec![(abi::MAIN_INPUT, 0, 0)], // port 1 = the through-signal, ptrs set by set_audio_source
+            input_ports, // port 1 = the through-signal, ptrs set by set_audio_source
             sidechain_buffers: Vec::new(),
             device_output,
             in_offsets,
@@ -131,9 +133,45 @@ impl PluginAudioEffect {
             main_compensation: None,
             sidechain_nodes: Vec::new(),
             sidechain_compensation: Vec::new(),
-            automation_lag: 0
+            automation_lag: 0,
+            allocation_failed: false
         }
     }
+
+    fn bypassed(sample_rate: f32, device: DeviceReg, uuid: Uuid, type_name: String,
+                output: SharedAudioBuffer) -> Self {
+        Self {
+            process_index: device.process_index,
+            reset_index: device.reset_index,
+            sample_rate,
+            meter: engine_env::meter::Meter::new(sample_rate),
+            events: EventBuffer::new(),
+            params: Vec::new(),
+            clock_armed: false,
+            output,
+            input: None,
+            input_ports: Vec::new(),
+            sidechain_buffers: Vec::new(),
+            device_output: [Vec::new(), Vec::new()],
+            uuid,
+            type_name,
+            webclap: false,
+            reported_non_finite: false,
+            in_feedback: false,
+            in_offsets: Vec::new(),
+            out_offsets: Vec::new(),
+            device_state: Vec::new(),
+            descriptor: Vec::new(),
+            latency: Rc::new(Cell::new(0)),
+            main_compensation: None,
+            sidechain_nodes: Vec::new(),
+            sidechain_compensation: Vec::new(),
+            automation_lag: 0,
+            allocation_failed: true
+        }
+    }
+
+    pub(crate) fn is_bypassed(&self) -> bool {self.allocation_failed}
 
     /// The peak/RMS broadcast slot of this effect's output.
     pub(crate) fn meter_slot(&self) -> engine_env::telemetry::BroadcastSlot {
@@ -172,6 +210,7 @@ impl SidechainSink for PluginAudioEffect {
     /// vanishes, and `host_resolve_input(port_id)` returns 0 (the device falls back to MAIN). Source buffers
     /// are kept alive so their captured pointers stay valid. Called by the engine's sidechain-resolution pass.
     fn set_sidechains(&mut self, sources: &[(u32, NodeId, SharedAudioBuffer)]) {
+        if self.allocation_failed {return}
         self.input_ports.truncate(1); // index 0 is MAIN (set by set_audio_source); drop the previous sidechains
         self.sidechain_buffers.clear();
         let mut previous: Vec<(NodeId, Option<CompensatedInput>)> = core::mem::take(&mut self.sidechain_nodes).into_iter()
@@ -194,6 +233,7 @@ fn pointers(buffer: &SharedAudioBuffer) -> (u32, u32) {
 
 impl PluginAudioEffect {
     fn point_main(&mut self) {
+        if self.allocation_failed {return}
         let source = match (&self.main_compensation, &self.input) {
             (Some(compensation), _) => compensation.output(),
             (None, Some(input)) => input.clone(),
@@ -214,7 +254,9 @@ impl AudioGenerator for PluginAudioEffect {
 
 impl Drop for PluginAudioEffect {
     fn drop(&mut self) {
-        unsafe { crate::LATENCIES.get() }.remove(&(self.device_state.as_ptr() as u32));
+        if !self.allocation_failed {
+            unsafe { crate::LATENCIES.get() }.remove(&(self.device_state.as_ptr() as u32));
+        }
     }
 }
 
@@ -236,6 +278,7 @@ impl Processor for PluginAudioEffect {
     }
 
     fn set_input_delays(&mut self, main: u32, sidechains: &[(NodeId, u32)], limits: CompensationLimits) {
+        if self.allocation_failed {return}
         if main > 0 || self.main_compensation.is_some() {
             self.main_compensation.get_or_insert_with(CompensatedInput::new).set_delay(main, limits);
             self.point_main();
@@ -253,6 +296,7 @@ impl Processor for PluginAudioEffect {
     }
 
     fn reset(&mut self) {
+        if self.allocation_failed {return}
         // Transport STOP: clear the device's runtime state (delay lines, filter history, detector / envelope),
         // keeping its bindings. Also drop the buffered input residual.
         call_device_reset(self.reset_index, self.device_state.as_ptr() as u32);
@@ -262,6 +306,19 @@ impl Processor for PluginAudioEffect {
     }
 
     fn process(&mut self, info: &ProcessInfo) {
+        if self.allocation_failed {
+            let mut output = self.output.borrow_mut();
+            if let Some(input) = self.input.as_ref() {
+                let input = input.borrow();
+                output.left[..RENDER_QUANTUM].copy_from_slice(&input.left[..RENDER_QUANTUM]);
+                output.right[..RENDER_QUANTUM].copy_from_slice(&input.right[..RENDER_QUANTUM]);
+            } else {
+                output.left[..RENDER_QUANTUM].fill(0.0);
+                output.right[..RENDER_QUANTUM].fill(0.0);
+            }
+            self.meter.process(&output.left, &output.right);
+            return
+        }
         // Point the descriptor straight at the engine's per-quantum block array (shared wire type, in
         // shared memory) so the effect can sync to tempo — no per-node copy. Refresh the pointer each
         // quantum (the blocks Vec may move).

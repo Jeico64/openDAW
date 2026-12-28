@@ -11,20 +11,18 @@
 
 use crate::param_automation::ParamHandle;
 use crate::{call_device_process_events, call_device_release_all, DeviceReg};
-use alloc::vec;
 use alloc::vec::Vec;
-use alloc::boxed::Box;
 use core::cell::{Cell, RefCell};
 
 /// A device's per-instance state block (talc-allocated, zeroed once, reused across calls), owned host-side
 /// and addressed by the device through a raw pointer. `u64`-backed so the block is 8-aligned for any device
 /// state struct (e.g. an arpeggiator state holding `f64` pulse positions); a 4-aligned block would be
 /// misaligned for those.
-pub(crate) struct DeviceState(Box<[u64]>);
+pub(crate) struct DeviceState(Vec<u64>);
 
 impl DeviceState {
-    pub(crate) fn new(bytes: usize) -> Self {
-        Self(vec![0u64; bytes.div_ceil(8)].into_boxed_slice())
+    pub(crate) fn new(bytes: usize) -> Option<Self> {
+        crate::plugin_memory::try_filled_vec(bytes.div_ceil(8), 0u64).map(Self)
     }
 
     pub(crate) fn ptr(&self) -> u32 {
@@ -51,22 +49,25 @@ pub(crate) struct PluginMidiEffect {
 }
 
 impl PluginMidiEffect {
-    pub(crate) fn new(device: DeviceReg) -> Self {
-        Self {
+    pub(crate) fn new(device: DeviceReg) -> Option<Self> {
+        Some(Self {
             process_index: device.process_index,
             release_all_index: device.release_all_index,
-            state: DeviceState::new(device.state_size as usize),
+            state: DeviceState::new(device.state_size as usize)?,
             params: RefCell::new(Vec::new()),
             clock_armed: Cell::new(false),
             note_bits: engine_env::telemetry::broadcast_slot(4),
             box_uuid: Cell::new([0; 16])
-        }
+        })
     }
 
     /// A composite cell's OWN instance of the unit-level effect `original`: fresh device state, the SAME
     /// device box and note-bits slot (the editor's indicator keeps showing the unit-level device).
-    pub(crate) fn replica(device: DeviceReg, original: &PluginMidiEffect) -> Self {
-        Self {note_bits: original.note_bits.clone(), box_uuid: Cell::new(original.box_uuid.get()), ..Self::new(device)}
+    pub(crate) fn replica(device: DeviceReg, original: &PluginMidiEffect) -> Option<Self> {
+        let mut replica = Self::new(device)?;
+        replica.note_bits = original.note_bits.clone();
+        replica.box_uuid = Cell::new(original.box_uuid.get());
+        Some(replica)
     }
 
     pub(crate) fn set_box_uuid(&self, uuid: [u8; 16]) {

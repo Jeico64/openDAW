@@ -6,12 +6,10 @@
 //! copy), and copies the device's stereo output (both channels) into its output buffer for the bus. The
 //! device PULLS its own events (notes + param updates) through `host_pull_events`, so this node pushes no event list.
 
-use alloc::boxed::Box;
 use alloc::rc::Rc;
 use core::cell::Cell;
 use alloc::string::String;
 use boxgraph::address::Uuid;
-use alloc::vec;
 use alloc::vec::Vec;
 use abi::EventRecord;
 use engine_env::audio_buffer::{shared_audio_buffer, SharedAudioBuffer};
@@ -56,7 +54,7 @@ pub(crate) struct PluginInstrument {
     // Resolved sidechain ports (id 2+, left, right), swapped into `INPUTS` for the device call; no MAIN input.
     input_ports: Vec<(u32, u32, u32)>,
     sidechain_buffers: Vec<SharedAudioBuffer>,
-    device_output: [Box<[f32]>; 2], // the device's stereo output buffers ([left, right])
+    device_output: [Vec<f32>; 2], // the device's stereo output buffers ([left, right])
     uuid: Uuid,
     type_name: String,
     webclap: bool,
@@ -68,42 +66,46 @@ pub(crate) struct PluginInstrument {
     // array is NOT held here: the descriptor points straight at the engine's per-quantum `ProcessInfo`
     // blocks (the shared wire type), set in `process`.
     #[allow(dead_code)]
-    device_events: Box<[EventRecord]>,
+    device_events: Vec<EventRecord>,
     #[allow(dead_code)]
-    device_state: Box<[u32]>, // u32 so the block is 4-aligned for the device's SynthState
+    device_state: Vec<u32>, // u32 so the block is 4-aligned for the device's SynthState
     #[allow(dead_code)]
-    out_offsets: Box<[u32]>,
-    descriptor: Box<[u32]>,
-    latency: Rc<Cell<u32>>
+    out_offsets: Vec<u32>,
+    descriptor: Vec<u32>,
+    latency: Rc<Cell<u32>>,
+    allocation_failed: bool
 }
 
 impl PluginInstrument {
     pub(crate) fn new(sample_rate: f32, device: DeviceReg, uuid: Uuid, type_name: String) -> Self {
         crate::note_device_build();
-        let device_output = [
-            vec![0.0f32; RENDER_QUANTUM].into_boxed_slice(),
-            vec![0.0f32; RENDER_QUANTUM].into_boxed_slice()
-        ];
+        let output = shared_audio_buffer();
         let blank = EventRecord {position: 0.0, offset: 0, kind: 0, id: 0, pitch: 0, velocity: 0.0, cent: 0.0, duration: 0.0};
-        let device_events = vec![blank; DEVICE_MAX_EVENTS].into_boxed_slice();
         let state_size = device.state_size as usize;
-        let device_state = vec![0u32; state_size.div_ceil(4)].into_boxed_slice(); // 4-aligned, >= state_size bytes
-        // Two output offsets (L, R) -> the two device output buffers; the engine is stereo.
-        let out_offsets = vec![device_output[0].as_ptr() as u32, device_output[1].as_ptr() as u32].into_boxed_slice();
-        // descriptor words (see the `abi` layout): frames, in_count/ptr, out_count/ptr (2, stereo),
-        // param_count/ptr, state_ptr, in_event_cap/ptr (pull scratch), out_event_cap/ptr (0, instrument has no
-        // event out), block_count/ptr (set per quantum from the ProcessInfo), sample_rate (f32 bits).
-        let descriptor = vec![
-            RENDER_QUANTUM as u32,
-            0, 0,
-            2, out_offsets.as_ptr() as u32,
-            0, 0,
-            device_state.as_ptr() as u32,
-            DEVICE_MAX_EVENTS as u32, device_events.as_ptr() as u32,
-            0, 0,
-            0, 0,
-            sample_rate.to_bits()
-        ].into_boxed_slice();
+        let allocations = (|| {
+            let device_output = [
+                crate::plugin_memory::try_filled_vec(RENDER_QUANTUM, 0.0f32)?,
+                crate::plugin_memory::try_filled_vec(RENDER_QUANTUM, 0.0f32)?
+            ];
+            let device_events = crate::plugin_memory::try_filled_vec(DEVICE_MAX_EVENTS, blank)?;
+            // u32-backed so the block stays 4-aligned for the device's SynthState.
+            let device_state = crate::plugin_memory::try_filled_vec(state_size.div_ceil(4), 0u32)?;
+            let out_offsets = crate::plugin_memory::try_vec_from_slice(&[
+                device_output[0].as_ptr() as u32,
+                device_output[1].as_ptr() as u32
+            ])?;
+            let descriptor = crate::plugin_memory::try_vec_from_slice(&[
+                RENDER_QUANTUM as u32, 0, 0, 2, out_offsets.as_ptr() as u32, 0, 0,
+                device_state.as_ptr() as u32, DEVICE_MAX_EVENTS as u32,
+                device_events.as_ptr() as u32, 0, 0, 0, 0, sample_rate.to_bits()
+            ])?;
+            Some((device_output, device_events, device_state, out_offsets, descriptor))
+        })();
+        let Some((device_output, device_events, device_state, out_offsets, descriptor)) = allocations else {
+            crate::report_error(format_args!("{}: plugin memory allocation failed; instrument silenced",
+                boxgraph::address::uuid_to_string(&uuid)));
+            return Self::silenced(sample_rate, device, uuid, type_name, output);
+        };
         let latency = Rc::new(Cell::new(0));
         unsafe { crate::LATENCIES.get() }.insert(device_state.as_ptr() as u32, latency.clone());
         Self {
@@ -116,7 +118,7 @@ impl PluginInstrument {
             params: Vec::new(),
             clock_armed: false,
             events: EventBuffer::new(),
-            output: shared_audio_buffer(),
+            output,
             meter: engine_env::meter::Meter::new(sample_rate),
             uuid,
             webclap: crate::is_webclap(&type_name),
@@ -131,9 +133,44 @@ impl PluginInstrument {
             device_state,
             out_offsets,
             descriptor,
-            latency
+            latency,
+            allocation_failed: false
         }
     }
+
+    fn silenced(sample_rate: f32, device: DeviceReg, uuid: Uuid, type_name: String,
+                output: SharedAudioBuffer) -> Self {
+        Self {
+            process_index: device.process_index,
+            reset_index: device.reset_index,
+            sample_rate,
+            enabled: false,
+            pull_chain: None,
+            released: Vec::new(),
+            params: Vec::new(),
+            clock_armed: false,
+            events: EventBuffer::new(),
+            output,
+            meter: engine_env::meter::Meter::new(sample_rate),
+            note_bits: None,
+            input_ports: Vec::new(),
+            sidechain_buffers: Vec::new(),
+            device_output: [Vec::new(), Vec::new()],
+            uuid,
+            type_name,
+            webclap: false,
+            reported_non_finite: false,
+            in_feedback: false,
+            device_events: Vec::new(),
+            device_state: Vec::new(),
+            out_offsets: Vec::new(),
+            descriptor: Vec::new(),
+            latency: Rc::new(Cell::new(0)),
+            allocation_failed: true
+        }
+    }
+
+    pub(crate) fn is_silenced(&self) -> bool {self.allocation_failed}
 
     /// TS `setNoteEventSource` resets its receiver: a note a removed or bypassed MIDI effect started never gets its end.
     pub(crate) fn set_pull_chain(&mut self, chain: PullLink) {
@@ -173,6 +210,7 @@ impl ParamSink for PluginInstrument {
 
 impl SidechainSink for PluginInstrument {
     fn set_sidechains(&mut self, sources: &[(u32, NodeId, SharedAudioBuffer)]) {
+        if self.allocation_failed {return}
         self.input_ports.clear();
         self.sidechain_buffers.clear();
         for (port_id, _, source) in sources {
@@ -199,7 +237,9 @@ impl AudioGenerator for PluginInstrument {
 
 impl Drop for PluginInstrument {
     fn drop(&mut self) {
-        unsafe { crate::LATENCIES.get() }.remove(&(self.device_state.as_ptr() as u32));
+        if !self.allocation_failed {
+            unsafe { crate::LATENCIES.get() }.remove(&(self.device_state.as_ptr() as u32));
+        }
     }
 }
 
@@ -213,6 +253,7 @@ impl Processor for PluginInstrument {
     }
 
     fn reset(&mut self) {
+        if self.allocation_failed {return}
         // Transport STOP: drop every active voice (the device clears its voice pool / envelopes), and clear the
         // buffered events.
         call_device_reset(self.reset_index, self.device_state.as_ptr() as u32);
@@ -221,6 +262,12 @@ impl Processor for PluginInstrument {
     }
 
     fn process(&mut self, info: &ProcessInfo) {
+        if self.allocation_failed {
+            let mut output = self.output.borrow_mut();
+            output.left[..RENDER_QUANTUM].fill(0.0);
+            output.right[..RENDER_QUANTUM].fill(0.0);
+            return
+        }
         if !self.enabled {
             // Disabled: render silence and don't call the device (no notes pulled, no CPU). Voices were already
             // dropped on the disable transition (`set_enabled`).

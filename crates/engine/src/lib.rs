@@ -467,6 +467,7 @@ use harmony_track::{HarmonyEvents, HarmonyTrack};
 mod plugin_instrument;
 mod plugin_audio_effect;
 mod plugin_midi_effect;
+mod plugin_memory;
 use plugin_midi_effect::PluginMidiEffect; // named in the PullLink::MidiFx variant defined here
 mod audio_unit;
 mod audio_region_player;
