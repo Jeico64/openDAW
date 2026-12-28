@@ -51,6 +51,7 @@ import {MasteringDeviceBoxType, MasteringDeviceUrl} from "@opendaw/studio-matche
 import {CustomServerDialogs} from "@/custom-server/CustomServerDialogs"
 import {StorageFull} from "@/storage/StorageFull"
 import {StorageUsage} from "@/storage/StorageUsage"
+import {MobileMode} from "@/MobileMode"
 
 if ("stackTraceLimit" in Error) {Error.stackTraceLimit = 50}
 
@@ -81,10 +82,28 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
     }
     console.debug("isLocalHost", Browser.isLocalHost())
     console.debug("agent", Browser.userAgent)
-    const sampleRate = Browser.isFirefox() ? undefined : 48000
+    const sampleRate = Browser.isFirefox() || /Android/i.test(navigator.userAgent) ? undefined : 48000
     console.debug("requesting custom sampleRate", sampleRate ?? "'No (Firefox)'")
-    const context = new AudioContext({sampleRate, latencyHint: 0})
+    const context = new AudioContext({
+        ...(isDefined(sampleRate) ? {sampleRate} : {}),
+        latencyHint: MobileMode.isLight() ? "playback" : "interactive"
+    })
     console.debug(`AudioContext state: ${context.state}, sampleRate: ${context.sampleRate}`)
+    const resumeOnTouch = (): void => {
+        AudioContexts.resume(context).then(resumed => {
+            if (resumed) {window.removeEventListener("pointerdown", resumeOnTouch, {capture: true})}
+        })
+    }
+    context.addEventListener("statechange", () => {
+        if (context.state === "running") {
+            window.removeEventListener("pointerdown", resumeOnTouch, {capture: true})
+        } else {
+            window.addEventListener("pointerdown", resumeOnTouch, {capture: true})
+        }
+    })
+    if (context.state !== "running") {
+        window.addEventListener("pointerdown", resumeOnTouch, {capture: true})
+    }
     if (context.sampleRate < 44100) {
         context.close().catch(EmptyExec)
         document.querySelector("#preloader")?.remove()
@@ -118,14 +137,6 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
             message: "openDAW could not load its audio engine. This is usually a temporary network issue, please reload the page."
         }).finally()
         return
-    }
-    if (context.state === "suspended") {
-        const resumeOnClick = async () => {
-            if (!await AudioContexts.resume(context)) {return}
-            console.debug(`AudioContext resumed (${context.state})`)
-            window.removeEventListener("click", resumeOnClick, {capture: true})
-        }
-        window.addEventListener("click", resumeOnClick, {capture: true})
     }
     const audioDevices = await AudioOutputDevice.create(context)
     FactoryCatalog.install({

@@ -10,6 +10,7 @@ export namespace AnimationFrame {
     let lastTimestamp: number = 0.0
 
     export let clampTo60fps = true
+    export let maximumFramesPerSecond = 60
 
     export const add = (exec: Exec): Terminable => {
         recurring.add(exec)
@@ -43,7 +44,7 @@ export namespace AnimationFrame {
 
     const exe = (timestamp: DOMHighResTimeStamp): void => {
         id = driver?.requestAnimationFrame(exe) ?? -1
-        if (clampTo60fps && timestamp - lastTimestamp < 16.0) {return}
+        if (clampTo60fps && timestamp - lastTimestamp < 1000 / maximumFramesPerSecond) {return}
         lastTimestamp = timestamp
         if (recurring.size > 0 || nonrecurring.size > 0) {
             recurring.forEach((exec: Exec) => queue.push(exec))

@@ -20,6 +20,7 @@ html, body
   color: var(--color-bright)
   background-color: var(--color-background)
   touch-action: pan-x pan-y
+  overscroll-behavior-x: none
 
 canvas
   outline: none
@@ -55,6 +56,38 @@ h1, h2, h3, h4, h5
 
 .hidden
   display: none !important
+
+.mobile-notice
+  position: fixed
+  z-index: 10000
+  right: 0.75em
+  bottom: 0.75em
+  display: flex
+  align-items: center
+  gap: 0.75em
+  max-width: calc(100vw - 1.5em)
+  padding: 0.75em
+  color: var(--color-bright)
+  background: var(--color-background)
+  border: 1px solid var(--color-shadow)
+  border-radius: 0.5em
+
+html.light-mode *
+  backdrop-filter: none !important
+
+html.light-mode *
+  transition-property: color, background-color, opacity, transform !important
+
+@media (pointer: coarse)
+  canvas
+    touch-action: none
+
+  button, [role="button"], input, textarea, select
+    -webkit-touch-callout: none
+
+  input, textarea
+    user-select: text
+    -webkit-user-select: text
 
 .help-section
   .help-hidden &

@@ -164,6 +164,7 @@ export class StudioService implements ProjectEnv {
     readonly #navigation: StudioNavigation
     readonly #sampleService: SampleService
     readonly #soundfontService: SoundfontService
+    #wakeLock: {release(): Promise<void>} | undefined
 
     readonly #activeCodeEditor: MutableObservableOption<CodeEditorState> = new MutableObservableOption()
     readonly #roomAwareness = new DefaultObservableValue<Nullable<RoomAwareness>>(null)
@@ -217,6 +218,12 @@ export class StudioService implements ProjectEnv {
         })
 
         this.#navigation = new StudioNavigation(this.layout.screen, this.#projectProfileService)
+        this.engine.isPlaying.catchupAndSubscribe(owner => this.#syncPlaybackActivity(owner.getValue()))
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible" && this.engine.isPlaying.getValue()) {
+                this.#syncPlaybackActivity(true)
+            }
+        })
         this.#listenProject()
         this.#installConsoleCommands()
         this.#configBeforeUnload()
@@ -225,6 +232,35 @@ export class StudioService implements ProjectEnv {
     }
 
     get sampleRate(): number {return this.audioContext.sampleRate}
+
+    #syncPlaybackActivity(playing: boolean): void {
+        const mediaSession = (navigator as Navigator & {
+            mediaSession?: {metadata: MediaMetadata | null, playbackState: "none" | "paused" | "playing"}
+        }).mediaSession
+        if (mediaSession) {
+            mediaSession.metadata = playing && typeof MediaMetadata !== "undefined"
+                ? new MediaMetadata({title: "openDAW Studio", artist: "openDAW"})
+                : null
+            mediaSession.playbackState = playing ? "playing" : "none"
+        }
+
+        const wakeLock = (navigator as Navigator & {
+            wakeLock?: {request(type: "screen"): Promise<{release(): Promise<void>}>}
+        }).wakeLock
+        if (!playing) {
+            this.#wakeLock?.release().catch(EmptyExec)
+            this.#wakeLock = undefined
+        } else if (wakeLock && !this.#wakeLock) {
+            wakeLock.request("screen").then(lock => {
+                if (!this.engine.isPlaying.getValue()) {
+                    lock.release().catch(EmptyExec)
+                } else {
+                    this.#wakeLock = lock
+                }
+            }).catch(EmptyExec)
+        }
+    }
+
     get sampleService(): SampleService {return this.#sampleService}
     get soundfontService(): SoundfontService {return this.#soundfontService}
     get projectProfileService(): ProjectProfileService {return this.#projectProfileService}
@@ -270,6 +306,7 @@ export class StudioService implements ProjectEnv {
     async exportMixdown() {
         return this.#projectProfileService.getValue()
             .ifSome(async (profile) => {
+                this.#syncPlaybackActivity(true)
                 await this.audioContext.suspend()
                 const {status, error} = await Promises.tryCatch(Mixdowns.exportMixdown(profile))
                 if (status === "rejected" && !Errors.isAbort(error)) {
@@ -277,6 +314,7 @@ export class StudioService implements ProjectEnv {
                     RuntimeNotifier.notify({message: "Export failed.", icon: "Warning"})
                 }
                 AudioContexts.resume(this.audioContext).then()
+                this.#syncPlaybackActivity(this.engine.isPlaying.getValue())
             })
     }
 
@@ -299,6 +337,7 @@ export class StudioService implements ProjectEnv {
                 }
                 const {configuration, section} = result
                 ExportConfiguration.sanitizeExportNamesInPlace(configuration)
+                this.#syncPlaybackActivity(true)
                 await this.audioContext.suspend()
                 const {status, error} = await Promises.tryCatch(Mixdowns.exportStems(profile, configuration, section))
                 if (status === "rejected" && !Errors.isAbort(error)) {
@@ -306,6 +345,7 @@ export class StudioService implements ProjectEnv {
                     RuntimeNotifier.notify({message: "Export failed.", icon: "Warning"})
                 }
                 AudioContexts.resume(this.audioContext).then()
+                this.#syncPlaybackActivity(this.engine.isPlaying.getValue())
             })
     }
 
