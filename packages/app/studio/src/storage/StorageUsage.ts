@@ -19,6 +19,7 @@ export namespace StorageUsage {
     const scanning = new DefaultObservableValue<boolean>(false)
     let running: Promise<void> = Promise.resolve()
     let queued = false
+    let quotaWarningShown = false
 
     export const observable = (): ObservableOption<int> => usage
     export const isScanning = (): ObservableValue<boolean> => scanning
@@ -44,8 +45,21 @@ export namespace StorageUsage {
                 return
             }
             const estimate = await Promises.tryCatch(navigator.storage.estimate())
-            if (estimate.status === "resolved" && isDefined(estimate.value.quota)) {quota.wrap(estimate.value.quota)}
-            const bytes = StorageWalk.totalSize(walk.value.files)
+            const estimatedUsage = estimate.status === "resolved" ? estimate.value.usage ?? 0 : 0
+            if (estimate.status === "resolved" && isDefined(estimate.value.quota)) {
+                quota.wrap(estimate.value.quota)
+                const ratio = estimate.value.quota > 0 ? estimatedUsage / estimate.value.quota : 0
+                if (ratio >= WarnRatio && !quotaWarningShown) {
+                    quotaWarningShown = true
+                    RuntimeNotifier.notify({
+                        message: `Browser storage is ${Math.round(ratio * 100)}% full. Export a project backup or free space.`,
+                        icon: "Warning"
+                    })
+                } else if (ratio < WarnRatio - 0.05) {
+                    quotaWarningShown = false
+                }
+            }
+            const bytes = Math.max(StorageWalk.totalSize(walk.value.files), estimatedUsage)
             usage.wrap(bytes)
             console.debug(`[StorageUsage] scanned ${walk.value.files.length} files, ${format(bytes)} in ${Math.round(performance.now() - start)}ms`)
         }).catch(reason => {

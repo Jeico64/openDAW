@@ -35,6 +35,8 @@ const URI_CAPACITY = 2048
 const MIN_INITIAL_PAGES = 256
 const MAX_INITIAL_PAGES = 4096 // 256 MB up front at most, whatever memory.json recommends
 const MAX_PAGES = 16384 // 1 GB, the most an untrusted module may grow to
+const LIGHT_INITIAL_PAGES = 1024 // 64 MB
+const LIGHT_MAX_PAGES = 4096 // 256 MB
 const RESCAN_VALUES = 1 // CLAP_PARAM_RESCAN_VALUES
 const SAVE_DELAY_CHUNKS = 40 // ~100 ms of quiet after the last change before the state is saved
 const MAX_PARAM_EVENTS = 128
@@ -60,6 +62,16 @@ const PPQN_QUARTER = 960 // WASM CONTRACT: lib-dsp PPQN.Quarter
 const BLOCK_FLAG_PLAYING = 1 << 2 // abi::BlockFlags::PLAYING
 const MAX_AUDIO_PORTS = 32 // per direction: the declared layout sizes allocations in the plugin's memory
 const MAX_PORT_CHANNELS = 1024
+
+export const wclapMemoryBudget = (userAgent: string, deviceMemory?: number, lightMode: boolean = false) => {
+    const lowMemory = lightMode || /Android|iPhone|iPad|iPod/i.test(userAgent)
+        || deviceMemory === undefined || deviceMemory <= 4
+    return {
+        lowMemory,
+        initialPages: lowMemory ? LIGHT_INITIAL_PAGES : MAX_INITIAL_PAGES,
+        maximumPages: lowMemory ? LIGHT_MAX_PAGES : MAX_PAGES
+    }
+}
 
 type Loaded = {
     memory: WebAssembly.Memory
@@ -184,6 +196,14 @@ export class WclapBridges {
         this.#memory = memory
         this.#sampleRate = sampleRate
         this.#host = host
+    }
+
+    get memoryByteLength(): number {
+        let total = 0
+        for (const plugin of this.#plugins.values()) {
+            if (isNotNull(plugin.loaded)) {total += plugin.loaded.memory.buffer.byteLength}
+        }
+        return total
     }
 
     // the engine resolves the sample handles it delivers to the devices (it is created after the bridges)
@@ -429,8 +449,8 @@ export class WclapBridges {
         plugin.url = url
         plugin.clapId = clapId
         this.#destroy(plugin)
-        if (url.length === 0 || clapId.length === 0) {return}
-        this.#start(plugin)
+        if (url.length > 0 && clapId.length > 0) {this.#start(plugin)}
+        this.#evictInactiveModules()
     }
 
     retry(url: string): void {
@@ -608,11 +628,22 @@ export class WclapBridges {
     async #boot(module: WebAssembly.Module, bundle: WclapBundle, label: string, log: Procedure<string>): Promise<Booted> {
         const moduleBytes = bundle.files.find(({path}) => path === "module.wasm")?.bytes ?? new Uint8Array(0)
         const limits = readMemoryImportLimits(moduleBytes)
-        const recommendedPages = Math.min(MAX_INITIAL_PAGES, this.#recommendedInitialPages(bundle))
+        const navigator = globalThis.navigator
+        const deviceMemory = (navigator as Navigator & {deviceMemory?: number} | undefined)?.deviceMemory
+        let lightMode = false
+        try {
+            lightMode = globalThis.localStorage?.getItem("opendaw-mobile-mode") === "light"
+        } catch (error) {
+            console.warn("Could not read the mobile performance preference", error)
+        }
+        const budget = wclapMemoryBudget(navigator?.userAgent ?? "", deviceMemory, lightMode)
+        const recommendedPages = Math.min(budget.initialPages, this.#recommendedInitialPages(bundle))
+        const maximumPages = isDefined(limits) ? Math.min(limits.maximum, budget.maximumPages) : 0
         const imported = isDefined(limits)
             ? new WebAssembly.Memory({
-                initial: Math.min(limits.maximum, MAX_PAGES, Math.max(limits.initial, MIN_INITIAL_PAGES, recommendedPages)),
-                maximum: Math.min(limits.maximum, MAX_PAGES), shared: limits.shared
+                initial: Math.min(maximumPages, Math.max(limits.initial, budget.lowMemory ? LIGHT_INITIAL_PAGES : MIN_INITIAL_PAGES,
+                    recommendedPages)),
+                maximum: maximumPages, shared: limits.shared
             })
             : undefined
         const memoryRef: { memory: Nullable<WebAssembly.Memory> } = {memory: imported ?? null}
@@ -1351,6 +1382,19 @@ export class WclapBridges {
         this.#destroy(plugin)
         this.#plugins.delete(handle)
         if (this.#byUuid.get(plugin.uuid) === handle) {this.#byUuid.delete(plugin.uuid)}
+        this.#evictInactiveModules()
+    }
+
+    #evictInactiveModules(): void {
+        const active = new Set(Array.from(this.#plugins.values())
+            .filter(plugin => plugin.loading || isNotNull(plugin.loaded))
+            .map(plugin => plugin.url))
+        for (const url of this.#modules.keys()) {
+            if (!active.has(url)) {
+                this.#modules.delete(url)
+                this.#described.delete(url)
+            }
+        }
     }
 
     // The last known state survives the teardown for a re-instantiation

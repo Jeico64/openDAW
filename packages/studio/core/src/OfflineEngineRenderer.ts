@@ -36,6 +36,7 @@ import {AudioWorklets} from "./AudioWorklets"
 import {MIDIReceiver} from "./midi"
 import {MixdownSection} from "./MixdownSection"
 import {RenderQuantum} from "./RenderQuantum"
+import {OfflineWorkerController} from "./OfflineWorkerController"
 
 // The engine worker every offline render runs in: the wasm engine, installed by `WasmEngine.install`.
 // studio-core cannot import studio-core-wasm (that package depends on THIS one), so the url + artifact
@@ -43,6 +44,8 @@ import {RenderQuantum} from "./RenderQuantum"
 let engineWorker: Option<{url: string, attachment: Record<string, unknown>}> = Option.None
 
 export class OfflineEngineRenderer {
+    static timeoutMs: number = 30_000
+
     // `attachment` travels to the worker as `config.variant` (the wasm artifacts base url).
     static install(url: string, attachment: Record<string, unknown>): void {
         console.debug(`OfflineEngineWorkerUrl: '${url}'`)
@@ -62,7 +65,15 @@ export class OfflineEngineRenderer {
 
         const numberOfChannels = numStems * 2
         const engine = engineWorker.unwrap("No engine worker installed (WasmEngine.install must run first)")
-        const worker = new Worker(engine.url, {type: "module"})
+        const release = await OfflineWorkerController.acquire()
+        let worker: Worker
+        try {
+            worker = new Worker(engine.url, {type: "module"})
+        } catch (error) {
+            release()
+            throw error
+        }
+        const workerController = new OfflineWorkerController(worker, release, this.timeoutMs)
         const messenger = Messenger.for(worker, "offline engine worker (main side)")
         const protocol = Communicator.sender<OfflineEngineProtocol>(
             messenger.channel("offline-engine"),
@@ -229,21 +240,17 @@ export class OfflineEngineRenderer {
                 fetchSample: true
             })
         }
-        const {promise: abortPromise, reject: rejectOnAbort} = Promise.withResolvers<never>()
-        const onAbort = (): void => rejectOnAbort(Errors.AbortError)
-        if (isDefined(abortSignal)) {abortSignal.addEventListener("abort", onAbort, {once: true})}
-        const result = await Promises.tryCatch(Promise.race([initialize(), abortPromise]))
-        if (isDefined(abortSignal)) {abortSignal.removeEventListener("abort", onAbort)}
+        const result = await Promises.tryCatch(workerController.run(initialize(), abortSignal))
         if (result.status === "rejected") {
             terminator.terminate()
             channel.port1.close()
             channel.port2.close()
-            worker.terminate()
+            workerController.terminate()
             return Promise.reject(result.error)
         }
         engineCommands.setupMIDI(port, sab)
         return new OfflineEngineRenderer(
-            worker,
+            workerController,
             protocol,
             engineCommands,
             terminator,
@@ -321,7 +328,7 @@ export class OfflineEngineRenderer {
         return result.value
     }
 
-    readonly #worker: Worker
+    readonly #workerController: OfflineWorkerController
     readonly #protocol: OfflineEngineProtocol
     readonly #engineCommands: EngineCommands
     readonly #terminator: Terminator
@@ -333,7 +340,7 @@ export class OfflineEngineRenderer {
     #totalFrames: int = 0
 
     private constructor(
-        worker: Worker,
+        workerController: OfflineWorkerController,
         protocol: OfflineEngineProtocol,
         engineCommands: EngineCommands,
         terminator: Terminator,
@@ -342,7 +349,7 @@ export class OfflineEngineRenderer {
         sampleRate: int,
         numberOfChannels: int
     ) {
-        this.#worker = worker
+        this.#workerController = workerController
         this.#protocol = protocol
         this.#engineCommands = engineCommands
         this.#terminator = terminator
@@ -378,20 +385,30 @@ export class OfflineEngineRenderer {
 
     terminate(): void {
         this.#terminator.terminate()
-        this.#worker.terminate()
+        this.#workerController.terminate()
     }
 
     async step(samples: int): Promise<Float32Array[]> {
-        const channels = await this.#protocol.step(samples)
+        const channels = await this.#workerController.run(this.#protocol.step(samples))
         this.#totalFrames += samples
         return channels
     }
 
-    async #renderFrames(startPosition: ppqn,
-                        numFrames: int,
-                        passes: int,
-                        progress: DefaultObservableValue<number>,
-                        abortSignal?: AbortSignal
+    #renderFrames(startPosition: ppqn,
+                  numFrames: int,
+                  passes: int,
+                  progress: DefaultObservableValue<number>,
+                  abortSignal?: AbortSignal
+    ): Promise<AudioData> {
+        return this.#workerController.run(
+            this.#renderFramesInternal(startPosition, numFrames, passes, progress, abortSignal), abortSignal)
+    }
+
+    async #renderFramesInternal(startPosition: ppqn,
+                                numFrames: int,
+                                passes: int,
+                                progress: DefaultObservableValue<number>,
+                                abortSignal?: AbortSignal
     ): Promise<AudioData> {
         const totalFrames = numFrames * passes
         const skipFrames = totalFrames - numFrames
@@ -423,11 +440,21 @@ export class OfflineEngineRenderer {
         return result.value
     }
 
-    async render(config: OfflineEngineRenderConfig,
-                 startPosition: ppqn,
-                 endPosition: ppqn,
-                 progress: DefaultObservableValue<number>,
-                 abortSignal?: AbortSignal
+    render(config: OfflineEngineRenderConfig,
+           startPosition: ppqn,
+           endPosition: ppqn,
+           progress: DefaultObservableValue<number>,
+           abortSignal?: AbortSignal
+    ): Promise<AudioData> {
+        return this.#workerController.run(
+            this.#renderInternal(config, startPosition, endPosition, progress, abortSignal), abortSignal)
+    }
+
+    async #renderInternal(config: OfflineEngineRenderConfig,
+                          startPosition: ppqn,
+                          endPosition: ppqn,
+                          progress: DefaultObservableValue<number>,
+                          abortSignal?: AbortSignal
     ): Promise<AudioData> {
         if (isDefined(abortSignal) && abortSignal.aborted) {
             this.terminate()

@@ -16,7 +16,7 @@ import {readFileSync} from "node:fs"
 import {gunzipSync} from "node:zlib"
 import {UUID} from "@opendaw/lib-std"
 import {WclapBundle, WclapBundleFile, WclapParamInfo, WclapStatus} from "@opendaw/studio-adapters"
-import {WclapBridges, WclapHostCallbacks} from "../src/wclap/wclap-bridge"
+import {WclapBridges, WclapHostCallbacks, wclapMemoryBudget} from "../src/wclap/wclap-bridge"
 import {createWclapDescriber} from "../src/wclap/wclap-describer"
 
 const BASICS = path.resolve(__dirname, "assets", "basics.wclap.tar.gz")
@@ -150,6 +150,19 @@ const param = (host: Host, name: string): WclapParamInfo => {
 }
 
 describe("wclap bridge", () => {
+    it("caps memory for mobile and light profiles and reports loaded linear memory", async () => {
+        expect(wclapMemoryBudget("Android", undefined)).toMatchObject({initialPages: 1024, maximumPages: 4096})
+        expect(wclapMemoryBudget("Desktop", 8)).toMatchObject({initialPages: 4096, maximumPages: 16384})
+        expect(wclapMemoryBudget("Desktop", 8, true)).toMatchObject({initialPages: 1024, maximumPages: 4096})
+
+        const host = createHost()
+        const handle = load(host)
+        await ready(host, handle)
+        expect(host.bridges.memoryByteLength).toBeGreaterThan(0)
+        host.imports.host_wclap_release(handle)
+        expect(host.bridges.memoryByteLength).toBe(0)
+    })
+
     it("describes the bundle's plugins once per url", async () => {
         const host = createHost()
         const plugins = await host.bridges.describe("basics")

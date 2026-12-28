@@ -65,6 +65,13 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
 }) => {
     console.debug("booting...")
     console.debug(location.origin)
+    const persistResult = await Promises.tryCatch(Promise.resolve()
+        .then(() => navigator.storage?.persist?.() ?? false))
+    if (persistResult.status === "resolved") {
+        console.debug(`Persistent storage ${persistResult.value ? "granted" : "not granted"}`)
+    } else {
+        console.warn("Could not request persistent storage", persistResult.error)
+    }
     const {status, value: buildInfo} = await Promises.tryCatch(loadBuildInfo())
     if (status === "rejected") {
         alert("Error loading build info. Please reload the page.")
