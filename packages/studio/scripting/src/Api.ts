@@ -706,7 +706,7 @@ export interface FoldEffect extends AudioEffect {
     readonly key: "Fold"
     /** Drive in dB (0 to 30, default 0) */
     drive: float
-    /** Oversampling (0 = off, 1 = 2x, 2 = 4x, default 0) */
+    /** Oversampling (0 = 2x, 1 = 4x, 2 = 8x, default 0) */
     overSampling: 0 | 1 | 2
     /** Output volume in dB (-18 to 0, default 0) */
     volume: float
@@ -3432,7 +3432,7 @@ export interface NoteTrack extends Track {
 export interface ValueEvent {
     /** Unique id */
     readonly uuid: string
-    /** Position in PPQN relative to the region or clip */
+    /** Position in PPQN relative to the region or clip, at most two events share a position */
     position: ppqn
     /** Normalized parameter value (0.0 to 1.0) */
     value: unitValue
@@ -3685,7 +3685,7 @@ export type MarkerProps = Partial<Pick<Marker, "position" | "label" | "hue" | "p
 export interface TempoEvent {
     /** Unique id */
     readonly uuid: string
-    /** Position in PPQN */
+    /** Position in PPQN, one tempo event per position */
     position: ppqn
     /** Tempo in bpm (30 to 1000) */
     bpm: number

@@ -11,7 +11,7 @@ import {linkDevice, registerComposite, registerEffectComposite} from "./device-l
 import {ScriptBridges, ScriptEngine} from "./script-bridge"
 import {NamBridges} from "./nam-bridge"
 import {WclapBridges} from "./wclap/wclap-bridge"
-import {simplifySoundfont} from "./soundfont-simplify"
+import {describeSoundfont, soundfontByteLength, writeSoundfont} from "./soundfont-simplify"
 
 export const ENGINE_TABLE_RESERVE = 512 // shared table slots reserved for the engine's own functions (it needs ~343)
 
@@ -29,7 +29,9 @@ export type WasmEngineModules = {
 export const describeEngineTrap = (engine: EngineExports, memory: WebAssembly.Memory, error: unknown): unknown => {
     console.warn(`[EngineTrap] memory ${(memory.buffer.byteLength / 0x100000).toFixed(1)} MB`)
     const message = tryCatch(() => readPanicMessage(engine, memory))
-    if (message.status === "failure" || message.value.length === 0) {return error}
+    if (message.status === "failure" || message.value.length === 0) {
+        return error instanceof Error ? error : new Error(`engine threw ${String(error)}`)
+    }
     return new Error(`wasm panic: ${message.value}`, {cause: error})
 }
 
@@ -65,7 +67,8 @@ export const instantiateWasmEngine = (modules: WasmEngineModules, memory: WebAss
     wclapBridges.attachEngine(engine)
     const scriptBridges = new ScriptBridges(memory, engine as unknown as ScriptEngine, sampleRate,
         (uuid, message) => engineToClient.deviceMessage(uuid, message), broadcaster)
-    const namBridges = new NamBridges(memory, () => engineToClient.fetchNamWasm(), sampleRate)
+    const namBridges = new NamBridges(memory, () => engineToClient.fetchNamWasm(), sampleRate,
+        device => engineToClient.notice({type: "model-rejected", device}))
     const bridgeImports = {...scriptBridges.imports(), ...namBridges.imports(), ...wclapBridges.imports()}
     modules.deviceModules.forEach((deviceModule, index) =>
         linkDevice(engine, memory, table, deviceModule, modules.deviceBoxTypes[index], sampleRate, bridgeImports))
@@ -136,13 +139,14 @@ export const drainResourceRequests = (engine: EngineExports, memory: WebAssembly
         if (handle < 0) {break}
         const uuid = new Uint8Array(memory.buffer, outPtr, 16).slice() as UUID.Bytes
         track(engineToClient.fetchSoundfont(uuid).then(soundfont => {
-            const blob = new Uint8Array(simplifySoundfont(soundfont))
-            const pointer = engine.soundfont_allocate(handle, blob.byteLength)
+            const simplified = describeSoundfont(soundfont)
+            const byteLength = soundfontByteLength(simplified)
+            const pointer = byteLength <= 0xFFFFFFFF ? engine.soundfont_allocate(handle, byteLength) : 0
             if (pointer === 0) { // dead handle or no room (see the sample path): writing at 0 would corrupt memory
-                engineToClient.log(`soundfont not loaded: no allocation for ${blob.byteLength} bytes`)
+                engineToClient.log(`soundfont not loaded: no allocation for ${byteLength} bytes`)
                 return
             }
-            new Uint8Array(memory.buffer, pointer, blob.byteLength).set(blob)
+            writeSoundfont(simplified, memory.buffer, pointer)
             engine.soundfont_set_ready(handle)
         }, (reason: unknown) => engineToClient.log(`soundfont load failed: ${reason}`)))
     }
