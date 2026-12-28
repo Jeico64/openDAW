@@ -180,6 +180,9 @@ export class OfflineEngineRenderer {
                     return dispatcher.dispatchAndReturn(this.wclapTextToValue, uuid, paramId, text)
                 }
                 wclapRetry(url: string): void { dispatcher.dispatchAndForget(this.wclapRetry, url) }
+                queryWclapMemoryBytes(): Promise<number> {
+                    return dispatcher.dispatchAndReturn(this.queryWclapMemoryBytes)
+                }
                 scriptMessage(uuid: UUID.Bytes, message: unknown): void { dispatcher.dispatchAndForget(this.scriptMessage, uuid, message) }
                 overrideDeviceField(uuid: UUID.Bytes, key: int, value: boolean | number): void {
                     dispatcher.dispatchAndForget(this.overrideDeviceField, uuid, key, value)

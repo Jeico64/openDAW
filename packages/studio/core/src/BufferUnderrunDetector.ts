@@ -26,6 +26,8 @@ export class BufferUnderrunDetector implements Terminable {
             owner.getValue() ? this.#startPolling() : this.#stopPolling()))
     }
 
+    get underrunEvents(): int {return this.#playbackStats.underrunEvents}
+
     #startPolling(): void {
         this.#pollLifecycle.terminate()
         this.#lastValue = this.#playbackStats.underrunEvents

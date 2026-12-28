@@ -360,6 +360,7 @@ Communicator.executor<OfflineEngineProtocol>(
                 wclapTextToValue: (_uuid: UUID.Bytes, _paramId: number, _text: string): Promise<Nullable<number>> =>
                     Promise.resolve(null),
                 wclapRetry: (_url: string): void => {},
+                queryWclapMemoryBytes: (): Promise<number> => Promise.resolve(0),
                 scriptMessage: (_uuid: UUID.Bytes, _message: unknown): void => {},
                 overrideDeviceField: (_uuid: UUID.Bytes, _key: int, _value: boolean | number): void => {},
                 querySignalGraph: (): Promise<SignalGraph> =>

@@ -49,6 +49,7 @@ export interface Engine extends Terminable {
     wclapValueToText(uuid: UUID.Bytes, paramId: number, value: number): Promise<string>
     wclapTextToValue(uuid: UUID.Bytes, paramId: number, text: string): Promise<Nullable<number>>
     wclapRetry(url: string): void
+    queryWclapMemoryBytes(): Promise<number>
     querySignalGraph(): Promise<SignalGraph>
     scriptMessage(uuid: UUID.Bytes, message: unknown): void
     // a local value for a device's plain field: never written to the box, not undoable, not synced

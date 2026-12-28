@@ -52,6 +52,7 @@ import {CustomServerDialogs} from "@/custom-server/CustomServerDialogs"
 import {StorageFull} from "@/storage/StorageFull"
 import {StorageUsage} from "@/storage/StorageUsage"
 import {MobileMode} from "@/MobileMode"
+import {installMobileDiagnostics} from "@/MobileDiagnostics"
 
 if ("stackTraceLimit" in Error) {Error.stackTraceLimit = 50}
 
@@ -175,9 +176,9 @@ export const boot = async ({workersUrl, workletsUrl, wasmProcessorUrl, wasmOffli
         sampleManager, soundfontManager, chainedSampleProvider, chainedSoundfontProvider, chainedWclapProvider,
         cloudAuthManager, buildInfo)
     StudioShortcutManager.install(service)
-    if (isDefined(context.playbackStats)) {
-        new BufferUnderrunDetector(context.playbackStats, service.engine)
-    }
+    const underrunDetector = isDefined(context.playbackStats)
+        ? new BufferUnderrunDetector(context.playbackStats, service.engine) : undefined
+    installMobileDiagnostics(context, service.engine, underrunDetector)
     const errorHandler = new ErrorHandler(buildInfo, () => service.recovery.createBackupCommand(),
         () => ReportNames.collectNames(service))
     service.engineErrors.subscribe(event => errorHandler.reportEngineError(event, WasmEngine.recentUpdates()))

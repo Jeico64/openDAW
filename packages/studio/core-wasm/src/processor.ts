@@ -288,6 +288,7 @@ class WasmEngineProcessor extends AudioWorkletProcessor {
                 wclapTextToValue: (uuid: UUID.Bytes, paramId: number, text: string): Promise<Nullable<number>> =>
                     Promise.resolve(this.#wclap.textToValue(UUID.toString(uuid), paramId, text)),
                 wclapRetry: (url: string): void => this.#wclap.retry(url),
+                queryWclapMemoryBytes: (): Promise<number> => Promise.resolve(this.#wclap.memoryByteLength),
                 scriptMessage: (uuid: UUID.Bytes, message: unknown): void => this.#scriptBridges.message(UUID.toString(uuid), message),
                 overrideDeviceField: (uuid: UUID.Bytes, key: int, value: boolean | number): void => this.#guarded(() => {
                     const pointer = engine.input_reserve(16)

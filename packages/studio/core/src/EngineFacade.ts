@@ -211,6 +211,9 @@ export class EngineFacade implements Engine {
         return this.#worklet.mapOr(worklet => worklet.wclapTextToValue(uuid, paramId, text), Promise.resolve(null))
     }
     wclapRetry(url: string): void {this.#worklet.ifSome(worklet => worklet.wclapRetry(url))}
+    queryWclapMemoryBytes(): Promise<number> {
+        return this.#worklet.mapOr(worklet => worklet.queryWclapMemoryBytes(), Promise.resolve(0))
+    }
     scriptMessage(uuid: UUID.Bytes, message: unknown): void {this.#worklet.ifSome(worklet => worklet.scriptMessage(uuid, message))}
     overrideDeviceField(uuid: UUID.Bytes, key: int, value: boolean | number): void {
         this.#worklet.ifSome(worklet => worklet.overrideDeviceField(uuid, key, value))
