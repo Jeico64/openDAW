@@ -241,7 +241,7 @@ export class BrowserAudioInput implements AudioInputPort, AudioInputNodes {
         console.debug("[CaptureAudio] latency report", {
             outputLatency: audioContext.outputLatency,
             baseLatency: audioContext.baseLatency,
-            inputLatencyReported: trackSettings?.latency,
+            inputLatencyReported: (trackSettings as MediaTrackSettings & {latency?: number} | undefined)?.latency,
             inputLatencyApplied: read().inputLatency,
             roundTrip: roundTrip.mapOr(({seconds}) => seconds, null),
             output: this.#outputName,

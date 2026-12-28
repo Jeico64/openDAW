@@ -21,7 +21,9 @@ describe("bundle decode", () => {
         const sampleUuid = audioFile.address.uuid
 
         // A 0.1 s mono 48k ramp as the sample.
-        const frames = [Float32Array.from({length: 4800}, (_v, i) => (i % 100) / 100 - 0.5)]
+        const samples = new Float32Array(new SharedArrayBuffer(4800 * Float32Array.BYTES_PER_ELEMENT))
+        for (let index = 0; index < samples.length; index++) {samples[index] = (index % 100) / 100 - 0.5}
+        const frames = [samples]
         const wav = WavFile.encodeFloats({frames, numberOfFrames: 4800, numberOfChannels: 1, sampleRate: 48000})
 
         const zip = new JSZip()

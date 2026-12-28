@@ -3,6 +3,10 @@ import {Runtime} from "@opendaw/lib-runtime"
 import {EngineFacade} from "./EngineFacade"
 import {StudioPreferences} from "./StudioPreferences"
 
+interface AudioPlaybackStats {
+    readonly underrunEvents: number
+}
+
 export class BufferUnderrunDetector implements Terminable {
     static readonly CONSECUTIVE_THRESHOLD: int = 10
 
