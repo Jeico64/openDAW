@@ -55,7 +55,15 @@ jobs:
         run: npm run build
 
       - name: Comprobar tamaños de los archivos web
+        id: dist-size
+        continue-on-error: true
         run: npm run check:dist-size --workspace=@opendaw/app-studio
+
+      - name: Avisar si algún asset excede el límite de Cloudflare Pages
+        if: steps.dist-size.outcome == 'failure'
+        run: |
+          echo "::warning::El build web contiene archivos fuera del límite de Cloudflare Pages; la compilación Android continuará."
+          echo "El escaneo de tamaño falló o no encontró dist/. La APK se compila igualmente; revisa el log de Comprobar tamaños de los archivos web." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sincronizar assets con Capacitor
         working-directory: packages/app/studio
