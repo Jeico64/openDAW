@@ -4,7 +4,7 @@
 
 La rama `feat/android-full-prep` parte de `main` y contiene el merge limpio de 20 commits disponibles de `andremichelle/openDAW`. Incluye los cambios móviles/PWA, el diagnóstico, el proyecto Capacitor, los workflows de APK y la reserva fallible de memoria Rust. No se añadieron keystores ni credenciales.
 
-La preparación de código está lista para validación remota, pero no se pudo generar aquí la APK ni producir `dist/`: el build de Studio acabó con código 137 (OOM) y el entorno no tiene Android SDK. El workflow de APK compila el build completo en GitHub Actions y, al abrir el PR, se ejecutará automáticamente. La firma de actualización requiere que el propietario añada los cuatro GitHub Secrets indicados más abajo.
+El build web y la APK debug se compilaron con éxito en GitHub Actions. La APK está disponible como artifact; no tiene firma fija porque no hay Secrets de firma configurados. Queda un bloqueo concreto para Cloudflare Pages: el escaneo remoto encontró un WASM de ONNX Runtime de 29.52 MB, por encima del máximo de 25 MB por archivo. El build local de Studio sigue limitado por OOM (código 137) y este entorno no tiene Android SDK.
 
 ## Estado por fase
 
@@ -15,10 +15,10 @@ La preparación de código está lista para validación remota, pero no se pudo 
 | 2. Android y UX táctil | Completada | Se permite el acceso móvil y se incorporaron ajustes táctiles, modo Ligero, audio y reanudación. |
 | 3. RAM, WASM y almacenamiento | Completada con límites | Gestión de memoria WCLAP, timeout/serialización de render offline, persistencia y cuota. `WebAssembly.instantiateStreaming` se usa donde corresponde. No se implementó `Range` en la respuesta interceptada por Android. |
 | 4. Diagnóstico y pruebas | Completada | `?diag=1` informa estado del dispositivo, audio, almacenamiento, heap JS, underruns y memoria lineal WASM; modo Ligero/Estudio persistido. |
-| 5. PWA y Cloudflare Pages | Completada con diferencias | Manifest, iconos, SW, `_headers`, `_redirects` y escáner de `dist`. El SW reinyecta COOP/COEP/CORP solo en respuestas no opacas. Se usa COEP `credentialless` en vez del `require-corp` descrito en partes del plan PWA. |
-| 6. APK con Capacitor | Parcial | Configuración Android y Action de APK implementadas. No se pudo compilar una APK localmente (sin Android SDK; build web detenido por OOM), por lo que el artifact remoto todavía debe verificarse. No se configuró firma fija ni se añadió un keystore. |
+| 5. PWA y Cloudflare Pages | Parcial | Manifest, iconos, SW, `_headers`, `_redirects` y escáner listos. La ejecución remota encontró `assets/ort-wasm-simd-threaded.jsep-Dt5UNR3U.wasm` de 29.52 MB, que excede el límite de Cloudflare Pages de 25 MB. El workflow Android lo presenta como advertencia y no bloquea la APK. Se usa COEP `credentialless` en vez del `require-corp` descrito en partes del plan PWA. |
+| 6. APK con Capacitor | Completada | El workflow remoto compiló la app, sincronizó Capacitor, produjo `app-debug.apk` y subió `openDAW-android-debug` (48,328,686 bytes). No se configuró firma fija ni se añadió un keystore; las actualizaciones persistentes requieren configurar los cuatro Secrets. |
 | 7. Rust/WASM | Completada | Rust y el target wasm estaban instalados. Se cambiaron asignaciones infalibles por reservas fallibles y degradación segura. No se creó workflow Rust redundante. |
-| 8. Informe y PR | Parcial hasta completar el Actions remoto | Este informe registra resultados locales; el PR se abre sin fusionarlo. El workflow remoto dará la validación final de APK. |
+| 8. Informe y PR | Completada con límite documentado | Informe y PR en español preparados sin fusionar. Workflow Android remoto exitoso; el límite del asset para Pages queda documentado como pendiente. |
 
 ## Plan PWA y licencia
 
@@ -59,7 +59,9 @@ Los archivos de mayor relevancia incluyen:
 | Suite monorepo completa | **Parcial**: Turbo completó 49 tareas de 54 antes de fallar en el build de `studio-matchering`: rustup informó que no podía elegir Cargo porque no había toolchain predeterminado en el subprocess. En la repetición Vitest, varios workers terminaron con `ERR_IPC_CHANNEL_CLOSED`; Studio y core se reejecutaron con un worker y pasaron. `core-wasm` volvió a terminar con código 137 al ejecutar la prueba pesada de muestras largas / WebCLAP. |
 | Build web de Studio | **No generado**: el build y el intento alternativo de Vite terminaron con código 137 (OOM). |
 | APK local | **No ejecutada**: no hay Android SDK instalado. |
-| Escaneo `dist/` de archivos >20 MB | **No disponible**: `packages/app/studio/dist/` no existe porque el build no terminó; el script `check:dist-size` lo reportó explícitamente. |
+| Escaneo `dist/` de archivos >20 MB | **Ejecutado en GitHub Actions**: encontró `assets/ort-wasm-simd-threaded.jsep-Dt5UNR3U.wasm` de **29.52 MB**, que excede el máximo de 25 MB de Pages. El chequeo produce advertencia y permite continuar el empaquetado Android. En el entorno local no existe `dist/` por el OOM. |
+| Build web y APK en GitHub Actions | **Pasó** en la ejecución manual [52249466707](https://github.com/Jeico64/openDAW/actions/runs/52249466707): build completo, sincronización Capacitor, `assembleDebug` y publicación del artifact `openDAW-android-debug` (48,328,686 bytes). No había secretos de firma; los pasos de release se omitieron. |
+| Workflow disparado por el evento del PR | **Requiere aprobación de Actions** (`action_required`, sin jobs); el mismo workflow se lanzó manualmente y completó con éxito en la ejecución enlazada arriba. |
 
 Los fallos de worker/código 137 se observaron en este entorno limitado; no equivalen a fallos funcionales reproducibles de los tests individuales que sí pasaron. El workflow remoto usa Node 23, Java 21 y prepara Rust, WASM y Binaryen antes de compilar.
 
@@ -68,7 +70,7 @@ Los fallos de worker/código 137 se observaron en este entorno limitado; no equi
 ### Descargar e instalar el artifact
 
 1. Abre el repositorio en GitHub desde el navegador o la app, entra en **Pull requests** y abre el PR de esta rama.
-2. En **Checks**, entra en el workflow **APK Android openDAW** y espera a que el job termine. Abre la ejecución y descarga el artifact ZIP: `openDAW-android-debug` si aún no hay firma, o `openDAW-android-release` si los Secrets están configurados.
+2. En **Actions**, abre la ejecución exitosa [52249466707](https://github.com/Jeico64/openDAW/actions/runs/52249466707) y descarga el artifact ZIP `openDAW-android-debug`. Para las ejecuciones futuras, busca el workflow **APK Android openDAW** en la rama del PR. Con los Secrets configurados, el artifact será `openDAW-android-release`.
 3. En **Archivos**, descomprime el ZIP, abre el APK y autoriza temporalmente la instalación desde esa fuente si Android lo solicita.
 4. Una APK debug permite probar la app, pero una APK posterior firmada con otra clave no puede actualizarla conservando sus datos locales. No borres la clave release: es necesaria para cada actualización firmada.
 
