@@ -15,7 +15,7 @@ npm run cert    (only for the very first time)
 npm run clean
 npm install
 npm run build
-npm run dev:studio | npm run dev:headless
+npm run dev:studio
 ```
 
 The concrete Windows blocker: `package.json` scripts `cert` and `clean` shell out to bash scripts directly —

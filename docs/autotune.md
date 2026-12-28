@@ -139,7 +139,7 @@ Two determinism guarantees are load-bearing:
   `golden_decision_sequence` fixture test in `autotune.rs`.
 - **Parameter mapping parity** — the value the WASM device stores for a unit
   automation value must match the TS adapter's `valueMapping` for the same field.
-  This is guarded per-device by `packages/app/wasm/test/param-mapping-parity.test.ts`,
+  This is guarded per-device by `packages/studio/core-wasm/test/param-mapping-parity.test.ts`,
   which includes an `autotune` case.
 
 ---
@@ -508,8 +508,9 @@ the full recipe, in dependency order.
 12. **Build order:** Rust dsp (`cargo build -p dsp`) → forge → the TS packages in
     dependency order (`@opendaw/studio-boxes` → `-adapters` → `-core`) → full
     `npm run build -w @opendaw/studio-core-wasm`.
-13. **Parity test:** `npm run test:parity` in `packages/app/wasm` compares each
-    WASM device's parameter mapping against its TS adapter — add a `CASES` entry
+13. **Parity test:** `npm run test:vitest -w @opendaw/studio-core-wasm -- test/param-mapping-parity.test.ts`
+    compares each WASM device's parameter mapping against its TS adapter — add a
+    `CASES` entry in `packages/studio/core-wasm/test/param-mapping-parity.test.ts`
     for the new device.
 14. **Run it:** start the studio dev server and confirm the device instantiates,
     the editor renders, and there are no console errors. Because the WASM engine only
@@ -564,4 +565,4 @@ the full recipe, in dependency order.
 | Box schema | `packages/studio/forge-boxes/src/schema/devices/audio-effects/AutotuneDeviceBox.ts` |
 | Parameter adapter | `packages/studio/adapters/src/devices/audio-effects/AutotuneDeviceBoxAdapter.ts` |
 | Editor UI | `packages/app/studio/src/ui/devices/audio-effects/AutotuneDeviceEditor.tsx` |
-| Tests | `#[test] golden_decision_sequence` (autotune.rs), `packages/app/wasm/test/param-mapping-parity.test.ts` |
+| Tests | `#[test] golden_decision_sequence` (autotune.rs), `packages/studio/core-wasm/test/param-mapping-parity.test.ts` |
